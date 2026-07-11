@@ -19,7 +19,7 @@ import {
   sendMessage,
   splitMessage,
 } from "@/lib/telegram";
-import { formatItemCard, renderBoard, renderPlatformPicker, renderStageList, renderStagePicker } from "@/lib/telegram-ui";
+import { formatItemCard, renderBoard, renderStageList, renderStagePicker } from "@/lib/telegram-ui";
 
 export const runtime = "nodejs";
 
@@ -146,7 +146,7 @@ async function handleMessage(message: TelegramMessage) {
     const item = await getContentItem(session.item_id);
     if (item) {
       const { text: t, keyboard } = formatItemCard(item);
-      await sendMessage(chatId, `✅ Сценарий обновлён.\n\n${t}`, keyboard);
+      await sendMessage(chatId, `✅ Контент обновлён.\n\n${t}`, keyboard);
     }
     return;
   }
@@ -171,9 +171,13 @@ async function handleCallback(cbq: TelegramCallbackQuery) {
     await answerCallbackQuery(cbq.id, "Доступ запрещён");
     return;
   }
-  await answerCallbackQuery(cbq.id);
-
   const [action, ...rest] = data.split(":");
+
+  if (action === "v") {
+    await answerCallbackQuery(cbq.id, "✅ Все изменения уже сохранены");
+    return;
+  }
+  await answerCallbackQuery(cbq.id);
 
   switch (action) {
     case "m":
@@ -222,13 +226,6 @@ async function handleCallback(cbq: TelegramCallbackQuery) {
       }
       return;
     }
-    case "p": {
-      const item = await getContentItem(rest[0]);
-      if (!item) return;
-      const { text, keyboard } = renderPlatformPicker(item);
-      await editMessageText(chatId, messageId, text, keyboard);
-      return;
-    }
     case "P": {
       const [id, idxStr] = rest;
       const platform = PLATFORMS[Number(idxStr)]?.id;
@@ -241,7 +238,7 @@ async function handleCallback(cbq: TelegramCallbackQuery) {
       }
       const updated = await getContentItem(id);
       if (updated) {
-        const { text, keyboard } = renderPlatformPicker(updated);
+        const { text, keyboard } = formatItemCard(updated);
         await editMessageText(chatId, messageId, text, keyboard);
       }
       return;
@@ -262,7 +259,7 @@ async function handleCallback(cbq: TelegramCallbackQuery) {
       await editMessageText(
         chatId,
         messageId,
-        "Отправьте новый текст сценария одним сообщением (заменит текущий).\n/cancel — отмена"
+        "Отправьте новый текст контента одним сообщением (заменит текущий).\n/cancel — отмена"
       );
       return;
     }

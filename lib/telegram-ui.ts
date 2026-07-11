@@ -1,7 +1,7 @@
 import "server-only";
 import { listContentItems } from "./actions";
-import { PLATFORMS, STAGES, platformById, stageLabel } from "./constants";
-import type { ContentItem } from "./types";
+import { PLATFORMS, STAGES, stageLabel } from "./constants";
+import type { ContentItem, PlatformId } from "./types";
 import { escapeHtml, truncate, type InlineKeyboard } from "./telegram";
 
 export function appUrl() {
@@ -10,30 +10,39 @@ export function appUrl() {
   return "http://localhost:3000";
 }
 
+const PLATFORM_ICON: Record<PlatformId, string> = {
+  instagram: "📸",
+  tiktok: "🎵",
+  youtube: "▶️",
+  telegram: "✈️",
+};
+
 export function formatItemCard(item: ContentItem) {
-  const platforms = item.platforms.length ? item.platforms.map((p) => platformById(p).label).join(", ") : "—";
   const notesPreview = truncate(item.idea_notes, 500) || "—";
-  const scriptPreview = truncate(item.script_body, 500) || "—";
+  const contentPreview = truncate(item.script_body, 500) || "—";
 
   const text =
-    `<b>${escapeHtml(item.title || "(без названия)")}</b>\n` +
-    `Стадия: ${escapeHtml(stageLabel(item.stage))}\n` +
-    `Платформы: ${escapeHtml(platforms)}\n\n` +
-    `<b>Заметки идеи:</b>\n${escapeHtml(notesPreview)}\n\n` +
-    `<b>Сценарий:</b>\n${escapeHtml(scriptPreview)}`;
+    `<b>${escapeHtml(item.title || "(без названия)")}</b>\n\n` +
+    `📝 <b>Заметки:</b>\n${escapeHtml(notesPreview)}\n\n` +
+    `Стадия: <b>${escapeHtml(stageLabel(item.stage))}</b>\n\n` +
+    `🎬 <b>Контент:</b>\n${escapeHtml(contentPreview)}`;
 
   const keyboard: InlineKeyboard = [
+    [{ text: "✏️ Изменить заметки", callback_data: `e:${item.id}` }],
+    [{ text: `🔀 Стадия: ${stageLabel(item.stage)}`, callback_data: `s:${item.id}` }],
+    PLATFORMS.map((p, idx) => ({
+      text: `${item.platforms.includes(p.id) ? "✅" : ""}${PLATFORM_ICON[p.id]}`,
+      callback_data: `P:${item.id}:${idx}`,
+    })),
     [
-      { text: "✏️ Заметки", callback_data: `e:${item.id}` },
-      { text: "📝 Сценарий", callback_data: `r:${item.id}` },
+      { text: "🎬 Контент", callback_data: `r:${item.id}` },
+      { text: "🤖 AI-помощник", callback_data: `c:${item.id}` },
     ],
-    [
-      { text: "🔀 Стадия", callback_data: `s:${item.id}` },
-      { text: "📱 Платформы", callback_data: `p:${item.id}` },
-    ],
-    [{ text: "🤖 AI-чат", callback_data: `c:${item.id}` }],
     [{ text: "🌐 Открыть в CRM", url: `${appUrl()}/items/${item.id}` }],
-    [{ text: "◀️ Доска", callback_data: "b" }],
+    [
+      { text: "◀️ Назад", callback_data: "b" },
+      { text: "💾 Сохранить", callback_data: `v:${item.id}` },
+    ],
   ];
 
   return { text, keyboard };
@@ -76,13 +85,4 @@ export function renderStagePicker(item: ContentItem) {
   keyboard.push([{ text: "◀️ Отмена", callback_data: `o:${item.id}` }]);
 
   return { text: `Стадия для «${escapeHtml(item.title || "(без названия)")}»:`, keyboard };
-}
-
-export function renderPlatformPicker(item: ContentItem) {
-  const keyboard: InlineKeyboard = PLATFORMS.map((p, idx) => [
-    { text: `${item.platforms.includes(p.id) ? "✅ " : "⬜️ "}${p.label}`, callback_data: `P:${item.id}:${idx}` },
-  ]);
-  keyboard.push([{ text: "✅ Готово", callback_data: `o:${item.id}` }]);
-
-  return { text: `Платформы для «${escapeHtml(item.title || "(без названия)")}»:`, keyboard };
 }
