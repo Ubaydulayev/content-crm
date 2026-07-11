@@ -20,8 +20,10 @@ import {
   splitMessage,
 } from "@/lib/telegram";
 import { formatItemCard, renderBoard, renderStageList, renderStagePicker } from "@/lib/telegram-ui";
+import { analyzeChannel } from "@/lib/channel-analysis";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 interface TelegramUser {
   id: number;
@@ -111,6 +113,27 @@ async function handleMessage(message: TelegramMessage) {
   if (text === "/new") {
     await setSession(chatId, "new_title", null);
     await sendMessage(chatId, "Введите название идеи:");
+    return;
+  }
+  if (text.startsWith("/analyze")) {
+    const username = text.replace("/analyze", "").trim().replace(/^@/, "");
+    if (!username) {
+      await sendMessage(chatId, "Использование: /analyze @username_канала");
+      return;
+    }
+    await sendMessage(chatId, `🔍 Разбираю канал @${username}, это может занять минуту...`);
+    try {
+      const result = await analyzeChannel(username);
+      for (const chunk of splitMessage(result)) {
+        await sendMessage(chatId, chunk);
+      }
+    } catch (err) {
+      console.error("Ошибка анализа канала:", err);
+      await sendMessage(
+        chatId,
+        "Не удалось разобрать канал. Проверь, что username указан верно и аккаунт для анализа настроен (TELEGRAM_USER_SESSION)."
+      );
+    }
     return;
   }
 
