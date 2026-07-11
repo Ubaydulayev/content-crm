@@ -92,8 +92,17 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: "list_pending_drafts",
-    description: "Показать черновики, которые ещё ждут решения владельца (id и превью текста).",
+    description: "Показать черновики, которые ещё ждут решения владельца (id и короткое превью текста).",
     input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "get_draft_post",
+    description: "Показать ПОЛНЫЙ текст конкретного черновика целиком (не превью), по id или 'latest' для последнего в ожидании.",
+    input_schema: {
+      type: "object",
+      properties: { draft_id: { type: "string", description: "id черновика, или 'latest'" } },
+      required: ["draft_id"],
+    },
   },
   {
     name: "run_competitor_comparison",
@@ -178,6 +187,18 @@ async function executeTool(chatId: number, name: string, input: Record<string, u
       if (pending.length === 0) return "Черновиков в ожидании нет.";
       return pending.map((d) => `${d.id}: ${d.text.slice(0, 80)}`).join("\n");
     }
+    case "get_draft_post": {
+      let draftId = String(input.draft_id ?? "");
+      if (draftId === "latest") {
+        const pending = await listPendingDrafts(1);
+        if (!pending[0]) return "Нет черновиков в ожидании.";
+        draftId = pending[0].id;
+      }
+      const draft = await getDraftPost(draftId);
+      if (!draft) return "Черновик не найден.";
+      const scheduledNote = draft.scheduled_at ? `\nЗапланирован на: ${draft.scheduled_at}` : "";
+      return `Статус: ${draft.status}${scheduledNote}\n\nПолный текст:\n${draft.text}`;
+    }
     case "run_competitor_comparison": {
       await runComparisonAndNotify(chatId);
       return "Сравнение выполнено, результаты и черновики отправлены владельцу отдельными сообщениями.";
@@ -240,7 +261,8 @@ export async function handleSmmTurn(chatId: number, userText: string) {
 
 У тебя есть инструменты: создать черновик поста на тему (уходит владельцу на утверждение с кнопками),
 опубликовать конкретный текст напрямую в канал, опубликовать уже существующий черновик, посмотреть черновики
-в ожидании, запустить сравнение канала с конкурентами (с генерацией черновиков), посмотреть список конкурентов,
+в ожидании (только короткое превью), показать ПОЛНЫЙ текст конкретного черновика целиком (get_draft_post),
+запустить сравнение канала с конкурентами (с генерацией черновиков), посмотреть список конкурентов,
 запланировать автопубликацию нового или существующего поста на конкретное время (сработает само, даже после
 конца этого разговора).
 
@@ -248,7 +270,8 @@ export async function handleSmmTurn(chatId: number, userText: string) {
 пост — используй create_draft_post, не печатай текст поста прямо в чат. Публикуй (publish_text/publish_draft)
 только по явной просьбе опубликовать/загрузить/выложить в канал — без явной просьбы ничего не публикуй. Когда
 владелец называет конкретное время публикации ("в 20:42", "завтра в 9 утра") — используй schedule_new_post или
-schedule_existing_draft вместо немедленной публикации, вычисляя ISO-время от текущего момента выше.`;
+schedule_existing_draft вместо немедленной публикации, вычисляя ISO-время от текущего момента выше. Когда владелец
+просит показать/прочитать черновик целиком — используй get_draft_post, list_pending_drafts даёт только превью.`;
 
   const anthropic = getAnthropicClient();
   const messages: Anthropic.MessageParam[] = history.map((m) => ({ role: m.role, content: m.content }));
