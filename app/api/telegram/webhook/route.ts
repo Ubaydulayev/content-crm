@@ -72,6 +72,10 @@ export async function POST(req: NextRequest) {
     else if (update.callback_query) await handleCallback(update.callback_query);
   } catch (err) {
     console.error("Ошибка Telegram webhook:", err);
+    const chatId = update.message?.chat.id ?? update.callback_query?.message?.chat.id;
+    if (chatId) {
+      await sendMessage(chatId, "⚠️ Что-то пошло не так. Попробуйте /start.").catch(() => {});
+    }
   }
 
   return new Response("ok");
