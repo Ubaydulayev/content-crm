@@ -3,11 +3,18 @@ import { fetchChannelPosts } from "./channel-analysis";
 import { fetchYoutubeChannelPosts } from "./youtube";
 import { listCompetitors, listCompetitorPosts, replaceAutoCompetitorPosts, createDraftPost } from "./competitor-actions";
 import { DEFAULT_MODEL, getAnthropicClient } from "./anthropic";
+import { sendMessage, splitMessage } from "./telegram";
 import type { Competitor, DraftPost } from "./types";
 
 export interface CompareResult {
   analysis: string;
   drafts: DraftPost[];
+}
+
+export function ownChannelHandle(): string {
+  const handle = process.env.TELEGRAM_OWN_CHANNEL;
+  if (!handle) throw new Error("TELEGRAM_OWN_CHANNEL не задан в .env.local");
+  return handle.replace(/^@/, "");
 }
 
 async function refreshAutoPosts(competitor: Competitor) {
@@ -26,8 +33,8 @@ async function refreshAutoPosts(competitor: Competitor) {
   }
 }
 
-export async function runComparison(ownChannelHandle: string): Promise<CompareResult> {
-  const ownPosts = await fetchChannelPosts(ownChannelHandle.replace(/^@/, ""));
+export async function runComparison(ownHandle: string): Promise<CompareResult> {
+  const ownPosts = await fetchChannelPosts(ownHandle.replace(/^@/, ""));
   const competitors = await listCompetitors();
 
   const competitorSections: string[] = [];
@@ -106,4 +113,40 @@ ${competitorSections.join("\n\n") || "(конкуренты ещё не доба
   }
 
   return { analysis: analysis || fullText, drafts };
+}
+
+export async function runComparisonAndNotify(chatId: number) {
+  let ownHandle: string;
+  try {
+    ownHandle = ownChannelHandle();
+  } catch {
+    await sendMessage(chatId, "⚠️ Не задан TELEGRAM_OWN_CHANNEL — укажи username своего канала в переменных окружения.");
+    return;
+  }
+
+  await sendMessage(chatId, "🎯 Сравниваю с конкурентами и готовлю черновики постов, это может занять пару минут...");
+
+  try {
+    const { analysis, drafts } = await runComparison(ownHandle);
+    for (const chunk of splitMessage(analysis)) {
+      await sendMessage(chatId, chunk);
+    }
+
+    if (drafts.length === 0) {
+      await sendMessage(chatId, "Черновики постов не удалось сформировать — попробуй ещё раз.");
+      return;
+    }
+
+    for (const [i, draft] of drafts.entries()) {
+      await sendMessage(chatId, `📝 <b>Черновик ${i + 1}</b>\n\n${draft.text}`, [
+        [
+          { text: "✅ Опубликовать в канал", callback_data: `draftpub:${draft.id}` },
+          { text: "❌ Отклонить", callback_data: `draftrej:${draft.id}` },
+        ],
+      ]);
+    }
+  } catch (err) {
+    console.error("Ошибка сравнения с конкурентами:", err);
+    await sendMessage(chatId, "Не удалось выполнить сравнение. Проверь настройки (свой канал, MTProto-сессию) и попробуй снова.");
+  }
 }

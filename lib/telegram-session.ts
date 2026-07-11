@@ -8,7 +8,8 @@ export type TelegramState =
   | "edit_script"
   | "chat"
   | "add_competitor_handle"
-  | "add_competitor_posts";
+  | "add_competitor_posts"
+  | "smm_chat";
 
 export interface TelegramSession {
   state: TelegramState;

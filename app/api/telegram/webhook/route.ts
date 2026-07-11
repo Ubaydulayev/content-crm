@@ -31,18 +31,13 @@ import {
 } from "@/lib/competitor-actions";
 import { fetchChannelPosts } from "@/lib/channel-analysis";
 import { fetchYoutubeChannelPosts } from "@/lib/youtube";
-import { runComparison } from "@/lib/competitor-analysis";
+import { ownChannelHandle, runComparisonAndNotify } from "@/lib/competitor-analysis";
 import { COMPETITOR_PLATFORM_LABEL, renderCompetitorsMenu, renderPlatformChoice } from "@/lib/competitor-ui";
 import type { CompetitorPlatform } from "@/lib/types";
+import { handleSmmTurn } from "@/lib/smm";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
-
-function ownChannelHandle(): string {
-  const handle = process.env.TELEGRAM_OWN_CHANNEL;
-  if (!handle) throw new Error("TELEGRAM_OWN_CHANNEL не задан в .env.local");
-  return handle.replace(/^@/, "");
-}
 
 interface TelegramUser {
   id: number;
@@ -161,7 +156,20 @@ async function handleMessage(message: TelegramMessage) {
     return;
   }
   if (text === "/compare") {
-    await runCompareAndNotify(chatId);
+    await runComparisonAndNotify(chatId);
+    return;
+  }
+  if (text === "/smm") {
+    await setSession(chatId, "smm_chat", null);
+    await sendMessage(
+      chatId,
+      "🤝 Режим SMM-специалиста включён. Пиши, что нужно — могу проанализировать конкурентов, придумать пост на тему, опубликовать текст или черновик в канал. Команда /thanks — закончить."
+    );
+    return;
+  }
+  if (text === "/thanks") {
+    await setSession(chatId, "idle", null);
+    await sendMessage(chatId, "Договорились! Обращайся, когда понадоблюсь снова. 👋");
     return;
   }
 
@@ -214,6 +222,11 @@ async function handleMessage(message: TelegramMessage) {
     return;
   }
 
+  if (session.state === "smm_chat") {
+    await handleSmmTurn(chatId, text);
+    return;
+  }
+
   if (session.state === "add_competitor_handle") {
     const platform = session.context.platform as CompetitorPlatform;
     const handle = text.replace(/^@/, "");
@@ -258,42 +271,6 @@ async function handleMessage(message: TelegramMessage) {
 
   const { text: t, keyboard } = await renderBoard();
   await sendMessage(chatId, `Не понял команду. /new — новая идея, /board — доска.\n\n${t}`, keyboard);
-}
-
-async function runCompareAndNotify(chatId: number) {
-  let ownHandle: string;
-  try {
-    ownHandle = ownChannelHandle();
-  } catch {
-    await sendMessage(chatId, "⚠️ Не задан TELEGRAM_OWN_CHANNEL — укажи username своего канала в переменных окружения.");
-    return;
-  }
-
-  await sendMessage(chatId, "🎯 Сравниваю с конкурентами и готовлю черновики постов, это может занять пару минут...");
-
-  try {
-    const { analysis, drafts } = await runComparison(ownHandle);
-    for (const chunk of splitMessage(analysis)) {
-      await sendMessage(chatId, chunk);
-    }
-
-    if (drafts.length === 0) {
-      await sendMessage(chatId, "Черновики постов не удалось сформировать — попробуй ещё раз.");
-      return;
-    }
-
-    for (const [i, draft] of drafts.entries()) {
-      await sendMessage(chatId, `📝 <b>Черновик ${i + 1}</b>\n\n${draft.text}`, [
-        [
-          { text: "✅ Опубликовать в канал", callback_data: `draftpub:${draft.id}` },
-          { text: "❌ Отклонить", callback_data: `draftrej:${draft.id}` },
-        ],
-      ]);
-    }
-  } catch (err) {
-    console.error("Ошибка сравнения с конкурентами:", err);
-    await sendMessage(chatId, "Не удалось выполнить сравнение. Проверь настройки (свой канал, MTProto-сессию) и попробуй снова.");
-  }
 }
 
 async function handleCallback(cbq: TelegramCallbackQuery) {
@@ -438,7 +415,7 @@ async function handleCallback(cbq: TelegramCallbackQuery) {
       return;
     }
     case "compare": {
-      await runCompareAndNotify(chatId);
+      await runComparisonAndNotify(chatId);
       return;
     }
     case "draftpub": {

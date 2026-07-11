@@ -120,3 +120,15 @@ export async function updateDraftPostStatus(
   const { error } = await supabase.from("draft_posts").update(fields).eq("id", id);
   if (error) throw error;
 }
+
+export async function listPendingDrafts(limit = 20): Promise<DraftPost[]> {
+  const supabase = getSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("draft_posts")
+    .select("*")
+    .eq("status", "pending")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return data ?? [];
+}
