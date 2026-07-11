@@ -30,8 +30,12 @@ export interface InlineKeyboardButton {
 
 export type InlineKeyboard = InlineKeyboardButton[][];
 
-export function sendMessage(chatId: number, text: string, keyboard?: InlineKeyboard) {
-  return callTelegramApi("sendMessage", {
+export interface SentMessage {
+  message_id: number;
+}
+
+export function sendMessage(chatId: number | string, text: string, keyboard?: InlineKeyboard) {
+  return callTelegramApi<SentMessage>("sendMessage", {
     chat_id: chatId,
     text,
     parse_mode: "HTML",

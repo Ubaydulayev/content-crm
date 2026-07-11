@@ -21,9 +21,28 @@ import {
 } from "@/lib/telegram";
 import { formatItemCard, renderBoard, renderStageList, renderStagePicker } from "@/lib/telegram-ui";
 import { analyzeChannel } from "@/lib/channel-analysis";
+import {
+  addCompetitorPost,
+  createCompetitor,
+  deleteCompetitor,
+  getDraftPost,
+  listCompetitorPosts,
+  updateDraftPostStatus,
+} from "@/lib/competitor-actions";
+import { fetchChannelPosts } from "@/lib/channel-analysis";
+import { fetchYoutubeChannelPosts } from "@/lib/youtube";
+import { runComparison } from "@/lib/competitor-analysis";
+import { COMPETITOR_PLATFORM_LABEL, renderCompetitorsMenu, renderPlatformChoice } from "@/lib/competitor-ui";
+import type { CompetitorPlatform } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+
+function ownChannelHandle(): string {
+  const handle = process.env.TELEGRAM_OWN_CHANNEL;
+  if (!handle) throw new Error("TELEGRAM_OWN_CHANNEL не задан в .env.local");
+  return handle.replace(/^@/, "");
+}
 
 interface TelegramUser {
   id: number;
@@ -136,6 +155,15 @@ async function handleMessage(message: TelegramMessage) {
     }
     return;
   }
+  if (text === "/competitors") {
+    const { text: t, keyboard } = await renderCompetitorsMenu();
+    await sendMessage(chatId, t, keyboard);
+    return;
+  }
+  if (text === "/compare") {
+    await runCompareAndNotify(chatId);
+    return;
+  }
 
   if (!text) {
     await sendMessage(chatId, "Пришлите текстовое сообщение.");
@@ -143,6 +171,13 @@ async function handleMessage(message: TelegramMessage) {
   }
 
   const session = await getSession(chatId);
+
+  if (text === "/done" && session.state === "add_competitor_posts" && session.item_id) {
+    await setSession(chatId, "idle", null);
+    const posts = await listCompetitorPosts(session.item_id, 1000);
+    await sendMessage(chatId, `✅ Готово, сохранено постов: ${posts.length}.`);
+    return;
+  }
 
   if (session.state === "new_title") {
     const item = await createContentItem(text);
@@ -179,8 +214,86 @@ async function handleMessage(message: TelegramMessage) {
     return;
   }
 
+  if (session.state === "add_competitor_handle") {
+    const platform = session.context.platform as CompetitorPlatform;
+    const handle = text.replace(/^@/, "");
+    const competitor = await createCompetitor(platform, handle, handle);
+
+    if (platform === "telegram" || platform === "youtube") {
+      await sendMessage(chatId, "🔍 Проверяю доступ и подтягиваю посты...");
+      try {
+        const posts =
+          platform === "telegram"
+            ? await fetchChannelPosts(handle)
+            : (await fetchYoutubeChannelPosts(handle)).map((p) => ({ text: p.text, views: p.views }));
+        for (const p of posts.slice(0, 20)) {
+          await addCompetitorPost(competitor.id, p.text, "auto", p.views);
+        }
+        await setSession(chatId, "idle", null);
+        await sendMessage(chatId, `✅ Добавлен ${COMPETITOR_PLATFORM_LABEL[platform]} @${handle}, найдено постов: ${posts.length}.`);
+      } catch (err) {
+        console.error("Ошибка авто-добавления конкурента:", err);
+        await setSession(chatId, "idle", null);
+        await sendMessage(
+          chatId,
+          `⚠️ Конкурент добавлен, но не удалось подтянуть посты автоматически (${platform === "youtube" ? "проверь YOUTUBE_API_KEY" : "проверь username"}).`
+        );
+      }
+      return;
+    }
+
+    await setSession(chatId, "add_competitor_posts", competitor.id);
+    await sendMessage(
+      chatId,
+      `Добавлен ${COMPETITOR_PLATFORM_LABEL[platform]} @${handle}. Пришли несколько примеров постов текстом, по одному сообщению — когда закончишь, отправь /done.`
+    );
+    return;
+  }
+
+  if (session.state === "add_competitor_posts" && session.item_id) {
+    await addCompetitorPost(session.item_id, text, "manual");
+    await sendMessage(chatId, "✅ Пост сохранён. Пришли ещё или отправь /done.");
+    return;
+  }
+
   const { text: t, keyboard } = await renderBoard();
   await sendMessage(chatId, `Не понял команду. /new — новая идея, /board — доска.\n\n${t}`, keyboard);
+}
+
+async function runCompareAndNotify(chatId: number) {
+  let ownHandle: string;
+  try {
+    ownHandle = ownChannelHandle();
+  } catch {
+    await sendMessage(chatId, "⚠️ Не задан TELEGRAM_OWN_CHANNEL — укажи username своего канала в переменных окружения.");
+    return;
+  }
+
+  await sendMessage(chatId, "🎯 Сравниваю с конкурентами и готовлю черновики постов, это может занять пару минут...");
+
+  try {
+    const { analysis, drafts } = await runComparison(ownHandle);
+    for (const chunk of splitMessage(analysis)) {
+      await sendMessage(chatId, chunk);
+    }
+
+    if (drafts.length === 0) {
+      await sendMessage(chatId, "Черновики постов не удалось сформировать — попробуй ещё раз.");
+      return;
+    }
+
+    for (const [i, draft] of drafts.entries()) {
+      await sendMessage(chatId, `📝 <b>Черновик ${i + 1}</b>\n\n${draft.text}`, [
+        [
+          { text: "✅ Опубликовать в канал", callback_data: `draftpub:${draft.id}` },
+          { text: "❌ Отклонить", callback_data: `draftrej:${draft.id}` },
+        ],
+      ]);
+    }
+  } catch (err) {
+    console.error("Ошибка сравнения с конкурентами:", err);
+    await sendMessage(chatId, "Не удалось выполнить сравнение. Проверь настройки (свой канал, MTProto-сессию) и попробуй снова.");
+  }
 }
 
 async function handleCallback(cbq: TelegramCallbackQuery) {
@@ -295,6 +408,65 @@ async function handleCallback(cbq: TelegramCallbackQuery) {
         "🤖 Режим AI-чата включён. Пишите сообщения — отвечу как ассистент по сценарию.\n/cancel — выйти",
         [[{ text: "⏹ Завершить чат", callback_data: `o:${id}` }]]
       );
+      return;
+    }
+    case "comp": {
+      await setSession(chatId, "idle", null);
+      const { text, keyboard } = await renderCompetitorsMenu();
+      await editMessageText(chatId, messageId, text, keyboard);
+      return;
+    }
+    case "compadd": {
+      const { text, keyboard } = renderPlatformChoice();
+      await editMessageText(chatId, messageId, text, keyboard);
+      return;
+    }
+    case "compplat": {
+      const platform = rest[0] as CompetitorPlatform;
+      await setSession(chatId, "add_competitor_handle", null, { platform });
+      await editMessageText(
+        chatId,
+        messageId,
+        `Пришли username конкурента в ${COMPETITOR_PLATFORM_LABEL[platform]} (ответь сообщением, например @username):`
+      );
+      return;
+    }
+    case "compdel": {
+      await deleteCompetitor(rest[0]);
+      const { text, keyboard } = await renderCompetitorsMenu();
+      await editMessageText(chatId, messageId, `✅ Удалено.\n\n${text}`, keyboard);
+      return;
+    }
+    case "compare": {
+      await runCompareAndNotify(chatId);
+      return;
+    }
+    case "draftpub": {
+      const draft = await getDraftPost(rest[0]);
+      let ownHandle: string;
+      try {
+        ownHandle = ownChannelHandle();
+      } catch {
+        await editMessageText(chatId, messageId, "⚠️ Не задан TELEGRAM_OWN_CHANNEL, не могу опубликовать.");
+        return;
+      }
+      if (!draft) {
+        await editMessageText(chatId, messageId, "Черновик не найден.");
+        return;
+      }
+      const sent = await sendMessage(`@${ownHandle}`, draft.text);
+      if (sent) {
+        await updateDraftPostStatus(draft.id, "published", sent.message_id);
+        await editMessageText(chatId, messageId, `✅ Опубликовано в канал.\n\n${draft.text}`);
+      } else {
+        await editMessageText(chatId, messageId, "⚠️ Не удалось опубликовать — проверь, что бот админ канала с правом постить.");
+      }
+      return;
+    }
+    case "draftrej": {
+      const draft = await getDraftPost(rest[0]);
+      await updateDraftPostStatus(rest[0], "rejected");
+      await editMessageText(chatId, messageId, `❌ Отклонено.\n\n${draft?.text ?? ""}`);
       return;
     }
   }

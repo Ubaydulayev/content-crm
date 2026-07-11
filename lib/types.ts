@@ -29,3 +29,31 @@ export interface ChatMessage {
   content: string;
   created_at: string;
 }
+
+export type CompetitorPlatform = "telegram" | "youtube" | "instagram" | "tiktok";
+
+export interface Competitor {
+  id: string;
+  platform: CompetitorPlatform;
+  handle: string;
+  label: string;
+  created_at: string;
+}
+
+export interface CompetitorPost {
+  id: string;
+  competitor_id: string;
+  text: string;
+  views: number | null;
+  posted_at: string | null;
+  source: "manual" | "auto";
+  created_at: string;
+}
+
+export interface DraftPost {
+  id: string;
+  text: string;
+  status: "pending" | "approved" | "rejected" | "published";
+  telegram_message_id: number | null;
+  created_at: string;
+}
