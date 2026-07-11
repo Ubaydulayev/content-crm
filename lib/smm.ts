@@ -1,5 +1,6 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
+import { after } from "next/server";
 import { getSupabaseServerClient } from "./supabase-server";
 import { DEFAULT_MODEL, getAnthropicClient } from "./anthropic";
 import { sendMessage, splitMessage } from "./telegram";
@@ -26,14 +27,17 @@ export interface SmmMessage {
 
 export async function listSmmMessages(chatId: number, limit = 40): Promise<SmmMessage[]> {
   const supabase = getSupabaseServerClient();
+  // Нужны последние `limit` сообщений, а не первые — иначе разговор длиннее
+  // лимита "застревает" на старых сообщениях и перестаёт кончаться на
+  // пользовательском сообщении (Anthropic API это запрещает).
   const { data, error } = await supabase
     .from("smm_messages")
     .select("role, content")
     .eq("chat_id", chatId)
-    .order("created_at", { ascending: true })
+    .order("created_at", { ascending: false })
     .limit(limit);
   if (error) throw error;
-  return data ?? [];
+  return (data ?? []).reverse();
 }
 
 async function addSmmMessage(chatId: number, role: "user" | "assistant", content: string) {
@@ -200,8 +204,11 @@ async function executeTool(chatId: number, name: string, input: Record<string, u
       return `Статус: ${draft.status}${scheduledNote}\n\nПолный текст:\n${draft.text}`;
     }
     case "run_competitor_comparison": {
-      await runComparisonAndNotify(chatId);
-      return "Сравнение выполнено, результаты и черновики отправлены владельцу отдельными сообщениями.";
+      // Сравнение (MTProto + несколько вызовов Claude) может занять дольше,
+      // чем остаётся в бюджете запроса внутри цикла инструментов агента —
+      // запускаем в фоне через after(), а не ждём здесь, чтобы не словить таймаут.
+      after(() => runComparisonAndNotify(chatId));
+      return "Сравнение запущено в фоне, результаты и черновики придут отдельными сообщениями через пару минут.";
     }
     case "list_competitors": {
       const competitors = await listCompetitors();
