@@ -23,6 +23,7 @@ import { formatItemCard, renderBoard, renderStageList, renderStagePicker } from 
 import { analyzeChannel } from "@/lib/channel-analysis";
 import {
   addCompetitorPost,
+  cancelScheduledDraft,
   createCompetitor,
   deleteCompetitor,
   getDraftPost,
@@ -444,6 +445,12 @@ async function handleCallback(cbq: TelegramCallbackQuery) {
       const draft = await getDraftPost(rest[0]);
       await updateDraftPostStatus(rest[0], "rejected");
       await editMessageText(chatId, messageId, `❌ Отклонено.\n\n${draft?.text ?? ""}`);
+      return;
+    }
+    case "schedcancel": {
+      const draft = await getDraftPost(rest[0]);
+      await cancelScheduledDraft(rest[0]);
+      await editMessageText(chatId, messageId, `❌ Плановая публикация отменена (черновик остался в ожидании).\n\n${draft?.text ?? ""}`);
       return;
     }
   }

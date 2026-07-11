@@ -8,9 +8,16 @@ import {
   getDraftPost,
   listCompetitors,
   listPendingDrafts,
+  scheduleDraftPost,
   updateDraftPostStatus,
 } from "./competitor-actions";
 import { ownChannelHandle, runComparisonAndNotify } from "./competitor-analysis";
+
+const TIMEZONE = process.env.SCHEDULE_TIMEZONE || "Asia/Tashkent";
+
+function formatDateTime(date: Date) {
+  return date.toLocaleString("ru-RU", { timeZone: TIMEZONE, dateStyle: "medium", timeStyle: "short" });
+}
 
 export interface SmmMessage {
   role: "user" | "assistant";
@@ -98,6 +105,37 @@ const TOOLS: Anthropic.Tool[] = [
     description: "Показать список отслеживаемых конкурентов по платформам.",
     input_schema: { type: "object", properties: {} },
   },
+  {
+    name: "schedule_new_post",
+    description:
+      "Сгенерировать пост на тему и запланировать его автопубликацию в канал на конкретное время — сработает само, даже после конца этого чата.",
+    input_schema: {
+      type: "object",
+      properties: {
+        topic: { type: "string", description: "Тема или бриф для поста" },
+        publish_at: {
+          type: "string",
+          description: "Время публикации в ISO 8601 со смещением таймзоны, например 2026-07-11T20:42:00+05:00",
+        },
+      },
+      required: ["topic", "publish_at"],
+    },
+  },
+  {
+    name: "schedule_existing_draft",
+    description: "Запланировать автопубликацию уже существующего черновика на конкретное время.",
+    input_schema: {
+      type: "object",
+      properties: {
+        draft_id: { type: "string", description: "id черновика, или 'latest' для последнего ожидающего" },
+        publish_at: {
+          type: "string",
+          description: "Время публикации в ISO 8601 со смещением таймзоны, например 2026-07-11T22:00:00+05:00",
+        },
+      },
+      required: ["draft_id", "publish_at"],
+    },
+  },
 ];
 
 async function executeTool(chatId: number, name: string, input: Record<string, unknown>): Promise<string> {
@@ -149,6 +187,36 @@ async function executeTool(chatId: number, name: string, input: Record<string, u
       if (competitors.length === 0) return "Конкуренты не добавлены.";
       return competitors.map((c) => `${c.platform}: ${c.label || c.handle}`).join("\n");
     }
+    case "schedule_new_post": {
+      const topic = String(input.topic ?? "").trim();
+      const publishAt = new Date(String(input.publish_at ?? ""));
+      if (!topic) return "Не указана тема поста.";
+      if (isNaN(publishAt.getTime())) return "Не удалось разобрать время публикации.";
+      const text = await generatePostOnTopic(topic);
+      const draft = await createDraftPost(text);
+      await scheduleDraftPost(draft.id, publishAt);
+      await sendMessage(chatId, `⏰ Запланировано на ${formatDateTime(publishAt)}:\n\n${text}`, [
+        [{ text: "❌ Отменить публикацию", callback_data: `schedcancel:${draft.id}` }],
+      ]);
+      return `Пост запланирован на ${publishAt.toISOString()} (id: ${draft.id}). Опубликуется автоматически, даже после конца чата.`;
+    }
+    case "schedule_existing_draft": {
+      let draftId = String(input.draft_id ?? "");
+      const publishAt = new Date(String(input.publish_at ?? ""));
+      if (isNaN(publishAt.getTime())) return "Не удалось разобрать время публикации.";
+      if (draftId === "latest") {
+        const pending = await listPendingDrafts(1);
+        if (!pending[0]) return "Нет черновиков в ожидании.";
+        draftId = pending[0].id;
+      }
+      const draft = await getDraftPost(draftId);
+      if (!draft) return "Черновик не найден.";
+      await scheduleDraftPost(draft.id, publishAt);
+      await sendMessage(chatId, `⏰ Черновик запланирован на ${formatDateTime(publishAt)}.`, [
+        [{ text: "❌ Отменить публикацию", callback_data: `schedcancel:${draft.id}` }],
+      ]);
+      return `Черновик запланирован на ${publishAt.toISOString()}.`;
+    }
     default:
       return "Неизвестный инструмент.";
   }
@@ -165,15 +233,22 @@ export async function handleSmmTurn(chatId: number, userText: string) {
     channelNote = "Канал владельца ещё не настроен (TELEGRAM_OWN_CHANNEL) — публикация недоступна, пока это не исправят.";
   }
 
-  const systemPrompt = `Ты — опытный SMM-специалист, консультируешь владельца Telegram-канала и ведёшь его контент. ${channelNote}
+  const now = new Date();
+  const nowNote = `Сейчас: ${now.toLocaleString("ru-RU", { timeZone: TIMEZONE, dateStyle: "full", timeStyle: "short" })} (таймзона ${TIMEZONE}).`;
+
+  const systemPrompt = `Ты — опытный SMM-специалист, консультируешь владельца Telegram-канала и ведёшь его контент. ${channelNote} ${nowNote}
 
 У тебя есть инструменты: создать черновик поста на тему (уходит владельцу на утверждение с кнопками),
 опубликовать конкретный текст напрямую в канал, опубликовать уже существующий черновик, посмотреть черновики
-в ожидании, запустить сравнение канала с конкурентами (с генерацией черновиков), посмотреть список конкурентов.
+в ожидании, запустить сравнение канала с конкурентами (с генерацией черновиков), посмотреть список конкурентов,
+запланировать автопубликацию нового или существующего поста на конкретное время (сработает само, даже после
+конца этого разговора).
 
 Общайся на русском, по-деловому и дружелюбно, предлагай конкретные идеи. Когда владелец просит придумать/написать
 пост — используй create_draft_post, не печатай текст поста прямо в чат. Публикуй (publish_text/publish_draft)
-только по явной просьбе опубликовать/загрузить/выложить в канал — без явной просьбы ничего не публикуй.`;
+только по явной просьбе опубликовать/загрузить/выложить в канал — без явной просьбы ничего не публикуй. Когда
+владелец называет конкретное время публикации ("в 20:42", "завтра в 9 утра") — используй schedule_new_post или
+schedule_existing_draft вместо немедленной публикации, вычисляя ISO-время от текущего момента выше.`;
 
   const anthropic = getAnthropicClient();
   const messages: Anthropic.MessageParam[] = history.map((m) => ({ role: m.role, content: m.content }));

@@ -55,5 +55,6 @@ export interface DraftPost {
   text: string;
   status: "pending" | "approved" | "rejected" | "published";
   telegram_message_id: number | null;
+  scheduled_at: string | null;
   created_at: string;
 }

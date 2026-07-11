@@ -132,3 +132,30 @@ export async function listPendingDrafts(limit = 20): Promise<DraftPost[]> {
   if (error) throw error;
   return data ?? [];
 }
+
+export async function scheduleDraftPost(id: string, scheduledAt: Date) {
+  const supabase = getSupabaseServerClient();
+  const { error } = await supabase
+    .from("draft_posts")
+    .update({ scheduled_at: scheduledAt.toISOString() })
+    .eq("id", id);
+  if (error) throw error;
+}
+
+export async function cancelScheduledDraft(id: string) {
+  const supabase = getSupabaseServerClient();
+  const { error } = await supabase.from("draft_posts").update({ scheduled_at: null }).eq("id", id);
+  if (error) throw error;
+}
+
+export async function listDuePendingScheduledDrafts(): Promise<DraftPost[]> {
+  const supabase = getSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("draft_posts")
+    .select("*")
+    .eq("status", "pending")
+    .not("scheduled_at", "is", null)
+    .lte("scheduled_at", new Date().toISOString());
+  if (error) throw error;
+  return data ?? [];
+}
