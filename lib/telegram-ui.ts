@@ -1,7 +1,7 @@
 import "server-only";
 import { listContentItems } from "./actions";
 import { PLATFORMS, STAGES, stageLabel } from "./constants";
-import type { ContentItem, PlatformId } from "./types";
+import type { ContentItem, DraftPost, PlatformId } from "./types";
 import { escapeHtml, truncate, type InlineKeyboard } from "./telegram";
 
 export function appUrl() {
@@ -74,6 +74,37 @@ export async function renderStageList(stageIdx: number) {
   const text = items.length
     ? `<b>${escapeHtml(stage.label)}</b> — ${items.length} карт.`
     : `<b>${escapeHtml(stage.label)}</b> — пусто.`;
+
+  return { text, keyboard };
+}
+
+const IG_STATUS_LABEL: Record<DraftPost["status"], string> = {
+  pending: "⏳ Ждёт одобрения",
+  approved: "⏳ Одобрен",
+  published: "✅ Опубликован",
+  rejected: "❌ Отклонён",
+  failed: "⚠️ Ошибка публикации",
+};
+
+export function renderInstagramDraftCard(draft: DraftPost) {
+  const mediaLabel = draft.media_type === "video" ? "🎬 Видео" : "🖼 Фото";
+  const captionPreview = truncate(draft.text, 800) || "(без подписи)";
+
+  let text =
+    `📸 <b>Пост для Instagram</b> (${mediaLabel})\n\n` +
+    `${escapeHtml(captionPreview)}\n\n` +
+    `Статус: <b>${IG_STATUS_LABEL[draft.status]}</b>`;
+
+  if (draft.status === "failed" && draft.error) {
+    text += `\n\n⚠️ ${escapeHtml(truncate(draft.error, 300))}`;
+  }
+
+  const keyboard: InlineKeyboard = [];
+  if (draft.status === "pending" || draft.status === "failed") {
+    keyboard.push([{ text: "✅ Опубликовать в Instagram", callback_data: `igpub:${draft.id}` }]);
+    keyboard.push([{ text: "✏️ Изменить подпись", callback_data: `igcap:${draft.id}` }]);
+    keyboard.push([{ text: "❌ Отклонить", callback_data: `igrej:${draft.id}` }]);
+  }
 
   return { text, keyboard };
 }

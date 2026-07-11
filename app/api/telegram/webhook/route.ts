@@ -19,16 +19,20 @@ import {
   sendMessage,
   splitMessage,
 } from "@/lib/telegram";
-import { formatItemCard, renderBoard, renderStageList, renderStagePicker } from "@/lib/telegram-ui";
+import { formatItemCard, renderBoard, renderInstagramDraftCard, renderStageList, renderStagePicker } from "@/lib/telegram-ui";
 import { analyzeChannel } from "@/lib/channel-analysis";
 import {
   addCompetitorPost,
   cancelScheduledDraft,
   createCompetitor,
+  createInstagramDraftPost,
   deleteCompetitor,
   getDraftPost,
   listCompetitorPosts,
+  markDraftFailed,
+  markDraftPublished,
   updateDraftPostStatus,
+  updateDraftPostText,
 } from "@/lib/competitor-actions";
 import { fetchChannelPosts } from "@/lib/channel-analysis";
 import { fetchYoutubeChannelPosts } from "@/lib/youtube";
@@ -36,6 +40,8 @@ import { ownChannelHandle, runComparisonAndNotify } from "@/lib/competitor-analy
 import { COMPETITOR_PLATFORM_LABEL, renderCompetitorsMenu, renderPlatformChoice } from "@/lib/competitor-ui";
 import type { CompetitorPlatform } from "@/lib/types";
 import { handleSmmTurn } from "@/lib/smm";
+import { downloadTelegramFile, uploadDraftMedia } from "@/lib/media-storage";
+import { publishInstagramDraft } from "@/lib/instagram";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -48,10 +54,22 @@ interface TelegramChat {
   id: number;
 }
 
+interface TelegramPhotoSize {
+  file_id: string;
+}
+
+interface TelegramVideo {
+  file_id: string;
+  mime_type?: string;
+}
+
 interface TelegramMessage {
   chat: TelegramChat;
   from?: TelegramUser;
   text?: string;
+  caption?: string;
+  photo?: TelegramPhotoSize[];
+  video?: TelegramVideo;
 }
 
 interface TelegramCallbackQuery {
@@ -104,6 +122,11 @@ async function handleMessage(message: TelegramMessage) {
 
   if (!userId || !isAllowed(userId)) {
     await sendMessage(chatId, "⛔ Доступ запрещён.");
+    return;
+  }
+
+  if (message.photo || message.video) {
+    await handleInstagramMedia(chatId, message);
     return;
   }
 
@@ -218,6 +241,17 @@ async function handleMessage(message: TelegramMessage) {
     return;
   }
 
+  if (session.state === "edit_ig_caption" && session.item_id) {
+    await updateDraftPostText(session.item_id, text);
+    await setSession(chatId, "idle", null);
+    const draft = await getDraftPost(session.item_id);
+    if (draft) {
+      const { text: t, keyboard } = renderInstagramDraftCard(draft);
+      await sendMessage(chatId, `✅ Подпись обновлена.\n\n${t}`, keyboard);
+    }
+    return;
+  }
+
   if (session.state === "chat" && session.item_id) {
     await handleAiChat(chatId, session.item_id, text);
     return;
@@ -272,6 +306,32 @@ async function handleMessage(message: TelegramMessage) {
 
   const { text: t, keyboard } = await renderBoard();
   await sendMessage(chatId, `Не понял команду. /new — новая идея, /board — доска.\n\n${t}`, keyboard);
+}
+
+// Фото/видео, присланное боту напрямую, становится черновиком поста для
+// Instagram: скачиваем файл из Telegram, заливаем в публичный Storage
+// (Instagram Graph API публикует медиа только по публичной ссылке),
+// заводим pending-черновик и показываем карточку одобрения — тот же
+// алгоритм, что в instagram-ai-agent (очередь -> одобрение -> публикация).
+async function handleInstagramMedia(chatId: number, message: TelegramMessage) {
+  const isVideo = Boolean(message.video);
+  const fileId = isVideo ? message.video!.file_id : message.photo![message.photo!.length - 1].file_id;
+  const caption = (message.caption ?? "").trim();
+
+  await sendChatAction(chatId, "typing");
+
+  try {
+    const { buffer, contentType } = await downloadTelegramFile(fileId);
+    const extension = isVideo ? "mp4" : "jpg";
+    const mediaUrl = await uploadDraftMedia(buffer, contentType, extension);
+
+    const draft = await createInstagramDraftPost(mediaUrl, isVideo ? "video" : "photo", caption);
+    const { text, keyboard } = renderInstagramDraftCard(draft);
+    await sendMessage(chatId, text, keyboard);
+  } catch (err) {
+    console.error("Ошибка загрузки медиа для Instagram:", err);
+    await sendMessage(chatId, "⚠️ Не удалось загрузить файл. Попробуй ещё раз.");
+  }
 }
 
 async function handleCallback(cbq: TelegramCallbackQuery) {
@@ -451,6 +511,49 @@ async function handleCallback(cbq: TelegramCallbackQuery) {
       const draft = await getDraftPost(rest[0]);
       await cancelScheduledDraft(rest[0]);
       await editMessageText(chatId, messageId, `❌ Плановая публикация отменена (черновик остался в ожидании).\n\n${draft?.text ?? ""}`);
+      return;
+    }
+    case "igpub": {
+      const draft = await getDraftPost(rest[0]);
+      if (!draft || !draft.media_url || !draft.media_type) {
+        await editMessageText(chatId, messageId, "Черновик не найден.");
+        return;
+      }
+      await editMessageText(chatId, messageId, "⏳ Публикую в Instagram, это может занять минуту...");
+      try {
+        const mediaId = await publishInstagramDraft(draft.media_type, draft.media_url, draft.text);
+        await markDraftPublished(draft.id, mediaId);
+        const updated = await getDraftPost(draft.id);
+        if (updated) {
+          const { text, keyboard } = renderInstagramDraftCard(updated);
+          await editMessageText(chatId, messageId, text, keyboard);
+        }
+      } catch (err) {
+        console.error("Ошибка публикации в Instagram:", err);
+        const message = err instanceof Error ? err.message : String(err);
+        await markDraftFailed(draft.id, message);
+        const updated = await getDraftPost(draft.id);
+        if (updated) {
+          const { text, keyboard } = renderInstagramDraftCard(updated);
+          await editMessageText(chatId, messageId, text, keyboard);
+        }
+      }
+      return;
+    }
+    case "igcap": {
+      const id = rest[0];
+      await setSession(chatId, "edit_ig_caption", id);
+      await editMessageText(
+        chatId,
+        messageId,
+        "Пришли новый текст подписи одним сообщением.\n/cancel — отмена"
+      );
+      return;
+    }
+    case "igrej": {
+      const draft = await getDraftPost(rest[0]);
+      await updateDraftPostStatus(rest[0], "rejected");
+      await editMessageText(chatId, messageId, `❌ Отклонено.\n\n${draft?.text ?? "(без подписи)"}`);
       return;
     }
   }

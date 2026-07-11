@@ -53,8 +53,13 @@ export interface CompetitorPost {
 export interface DraftPost {
   id: string;
   text: string;
-  status: "pending" | "approved" | "rejected" | "published";
+  status: "pending" | "approved" | "rejected" | "published" | "failed";
   telegram_message_id: number | null;
   scheduled_at: string | null;
   created_at: string;
+  platform: "telegram" | "instagram";
+  media_url: string | null;
+  media_type: "photo" | "video" | null;
+  ig_media_id: string | null;
+  error: string | null;
 }

@@ -102,6 +102,42 @@ export async function createDraftPost(text: string): Promise<DraftPost> {
   return data;
 }
 
+export async function createInstagramDraftPost(
+  mediaUrl: string,
+  mediaType: "photo" | "video",
+  caption: string
+): Promise<DraftPost> {
+  const supabase = getSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("draft_posts")
+    .insert({ text: caption, platform: "instagram", media_url: mediaUrl, media_type: mediaType })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function updateDraftPostText(id: string, text: string) {
+  const supabase = getSupabaseServerClient();
+  const { error } = await supabase.from("draft_posts").update({ text }).eq("id", id);
+  if (error) throw error;
+}
+
+export async function markDraftPublished(id: string, igMediaId: string) {
+  const supabase = getSupabaseServerClient();
+  const { error } = await supabase
+    .from("draft_posts")
+    .update({ status: "published", ig_media_id: igMediaId, error: null })
+    .eq("id", id);
+  if (error) throw error;
+}
+
+export async function markDraftFailed(id: string, errorMessage: string) {
+  const supabase = getSupabaseServerClient();
+  const { error } = await supabase.from("draft_posts").update({ status: "failed", error: errorMessage }).eq("id", id);
+  if (error) throw error;
+}
+
 export async function getDraftPost(id: string): Promise<DraftPost | null> {
   const supabase = getSupabaseServerClient();
   const { data, error } = await supabase.from("draft_posts").select("*").eq("id", id).maybeSingle();

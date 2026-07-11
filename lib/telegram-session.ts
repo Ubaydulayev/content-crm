@@ -9,7 +9,8 @@ export type TelegramState =
   | "chat"
   | "add_competitor_handle"
   | "add_competitor_posts"
-  | "smm_chat";
+  | "smm_chat"
+  | "edit_ig_caption";
 
 export interface TelegramSession {
   state: TelegramState;
