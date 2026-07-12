@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { after } from "next/server";
 import { DEFAULT_MODEL, getAnthropicClient } from "@/lib/anthropic";
 import { getSupabaseServerClient } from "@/lib/supabase-server";
 import {
@@ -11,7 +12,7 @@ import {
 } from "@/lib/actions";
 import { PLATFORMS, STAGES } from "@/lib/constants";
 import type { Stage } from "@/lib/types";
-import { getSession, setSession } from "@/lib/telegram-session";
+import { getSession, markUpdateProcessed, setSession } from "@/lib/telegram-session";
 import {
   answerCallbackQuery,
   editMessageText,
@@ -80,6 +81,7 @@ interface TelegramCallbackQuery {
 }
 
 interface TelegramUpdate {
+  update_id: number;
   message?: TelegramMessage;
   callback_query?: TelegramCallbackQuery;
 }
@@ -102,16 +104,30 @@ export async function POST(req: NextRequest) {
   const update = (await req.json().catch(() => null)) as TelegramUpdate | null;
   if (!update) return new Response("ok");
 
-  try {
-    if (update.message) await handleMessage(update.message);
-    else if (update.callback_query) await handleCallback(update.callback_query);
-  } catch (err) {
-    console.error("Ошибка Telegram webhook:", err);
-    const chatId = update.message?.chat.id ?? update.callback_query?.message?.chat.id;
-    if (chatId) {
-      await sendMessage(chatId, "⚠️ Что-то пошло не так. Попробуйте /start.").catch(() => {});
+  // Telegram повторяет update, если не получил "ok" вовремя (например, если
+  // обработка не уложилась в лимит выполнения) — без этой проверки одна и та
+  // же команда может выполниться несколько раз подряд.
+  const isNew = await markUpdateProcessed(update.update_id).catch((err) => {
+    console.error("Ошибка проверки дублей Telegram update:", err);
+    return true;
+  });
+  if (!isNew) return new Response("ok");
+
+  // Отвечаем Telegram сразу, а саму обработку (которая может занять больше
+  // времени, чем Telegram готов ждать) продолжаем в фоне — иначе Telegram
+  // решит, что доставка не удалась, и пришлёт тот же update повторно.
+  after(async () => {
+    try {
+      if (update.message) await handleMessage(update.message);
+      else if (update.callback_query) await handleCallback(update.callback_query);
+    } catch (err) {
+      console.error("Ошибка Telegram webhook:", err);
+      const chatId = update.message?.chat.id ?? update.callback_query?.message?.chat.id;
+      if (chatId) {
+        await sendMessage(chatId, "⚠️ Что-то пошло не так. Попробуйте /start.").catch(() => {});
+      }
     }
-  }
+  });
 
   return new Response("ok");
 }

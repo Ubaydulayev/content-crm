@@ -46,3 +46,16 @@ export async function setSession(
 
   if (error) throw error;
 }
+
+// Возвращает true, если этот update ещё не обрабатывался. Telegram повторно
+// шлёт update, если не получил "ok" вовремя — без этой проверки одна и та же
+// команда могла выполниться несколько раз подряд.
+export async function markUpdateProcessed(updateId: number): Promise<boolean> {
+  const supabase = getSupabaseServerClient();
+  const { error } = await supabase.from("telegram_processed_updates").insert({ update_id: updateId });
+  if (error) {
+    if (error.code === "23505") return false;
+    throw error;
+  }
+  return true;
+}
