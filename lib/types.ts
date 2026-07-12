@@ -63,3 +63,20 @@ export interface DraftPost {
   ig_media_id: string | null;
   error: string | null;
 }
+
+export interface IgInteraction {
+  id: string;
+  kind: "comment" | "dm";
+  external_id: string;
+  media_id: string | null;
+  conversation_id: string | null;
+  sender_id: string | null;
+  sender_username: string | null;
+  original_text: string;
+  suggested_reply: string;
+  status: "pending" | "approved" | "rejected" | "replied" | "failed";
+  error: string | null;
+  telegram_message_id: number | null;
+  created_at: string;
+  replied_at: string | null;
+}

@@ -49,6 +49,17 @@ async function get(path: string, params: Record<string, string>): Promise<Record
   return handle(res);
 }
 
+// Messaging endpoint (DM) хочет JSON-тело, а не form-data, в отличие от остальных.
+async function postJson(path: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const query = new URLSearchParams({ access_token: accessToken() });
+  const res = await fetch(`${baseUrl()}/${path}?${query}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handle(res);
+}
+
 async function createContainer(mediaUrlField: "image_url" | "video_url", mediaUrl: string, caption: string, isReel: boolean) {
   const data: Record<string, string> = { [mediaUrlField]: mediaUrl, caption };
   if (isReel) data.media_type = "REELS";
@@ -94,4 +105,69 @@ export async function publishInstagramVideo(videoUrl: string, caption: string): 
 
 export async function publishInstagramDraft(mediaType: "photo" | "video", mediaUrl: string, caption: string): Promise<string> {
   return mediaType === "video" ? publishInstagramVideo(mediaUrl, caption) : publishInstagramImage(mediaUrl, caption);
+}
+
+// -- комментарии ---------------------------------------------------------
+
+export interface IgMediaSummary {
+  id: string;
+  caption?: string;
+  timestamp?: string;
+  permalink?: string;
+}
+
+export interface IgComment {
+  id: string;
+  text: string;
+  username?: string;
+  timestamp?: string;
+}
+
+export async function getRecentMedia(limit = 10): Promise<IgMediaSummary[]> {
+  const resp = await get(`${accountId()}/media`, { fields: "id,caption,timestamp,permalink", limit: String(limit) });
+  return (resp.data as IgMediaSummary[]) ?? [];
+}
+
+export async function getComments(mediaId: string): Promise<IgComment[]> {
+  const resp = await get(`${mediaId}/comments`, { fields: "id,text,username,timestamp" });
+  return (resp.data as IgComment[]) ?? [];
+}
+
+export async function replyToComment(commentId: string, message: string): Promise<string> {
+  const resp = await post(`${commentId}/replies`, { message });
+  return resp.id as string;
+}
+
+// -- личные сообщения (Conversations + Messaging API) --------------------
+
+export interface IgConversationMessageStub {
+  id: string;
+}
+
+export interface IgMessage {
+  id: string;
+  created_time?: string;
+  from?: { id: string; username?: string };
+  to?: { data: { id: string; username?: string }[] };
+  message?: string;
+}
+
+export async function getConversations(limit = 20): Promise<{ id: string }[]> {
+  const resp = await get("me/conversations", { platform: "instagram", limit: String(limit) });
+  return (resp.data as { id: string }[]) ?? [];
+}
+
+export async function getConversationMessageIds(conversationId: string): Promise<IgConversationMessageStub[]> {
+  const resp = await get(conversationId, { fields: "messages" });
+  const messages = resp.messages as { data?: IgConversationMessageStub[] } | undefined;
+  return messages?.data ?? [];
+}
+
+export async function getMessage(messageId: string): Promise<IgMessage> {
+  return (await get(messageId, { fields: "id,created_time,from,to,message" })) as unknown as IgMessage;
+}
+
+export async function sendDirectMessage(recipientIgsid: string, text: string): Promise<string | undefined> {
+  const resp = await postJson(`${accountId()}/messages`, { recipient: { id: recipientIgsid }, message: { text } });
+  return resp.message_id as string | undefined;
 }
