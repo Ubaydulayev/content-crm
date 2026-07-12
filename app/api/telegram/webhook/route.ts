@@ -42,7 +42,7 @@ import { COMPETITOR_PLATFORM_LABEL, renderCompetitorsMenu, renderPlatformChoice 
 import type { CompetitorPlatform } from "@/lib/types";
 import { handleSmmTurn } from "@/lib/smm";
 import { downloadTelegramFile, uploadDraftMedia } from "@/lib/media-storage";
-import { publishInstagramDraft } from "@/lib/instagram";
+import { publishInstagramDraft, resolveCaption } from "@/lib/instagram";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -331,7 +331,7 @@ async function handleMessage(message: TelegramMessage) {
 async function handleInstagramMedia(chatId: number, message: TelegramMessage) {
   const isVideo = Boolean(message.video);
   const fileId = isVideo ? message.video!.file_id : message.photo![message.photo!.length - 1].file_id;
-  const caption = (message.caption ?? "").trim();
+  const rawCaption = (message.caption ?? "").trim();
 
   await sendChatAction(chatId, "typing");
 
@@ -339,6 +339,10 @@ async function handleInstagramMedia(chatId: number, message: TelegramMessage) {
     const { buffer, contentType } = await downloadTelegramFile(fileId);
     const extension = isVideo ? "mp4" : "jpg";
     const mediaUrl = await uploadDraftMedia(buffer, contentType, extension);
+
+    // Если вместо готовой подписи прислали просьбу/вопрос — сгенерируем
+    // подпись по ней, а не опубликуем просьбу как есть.
+    const caption = rawCaption ? await resolveCaption(rawCaption) : rawCaption;
 
     const draft = await createInstagramDraftPost(mediaUrl, isVideo ? "video" : "photo", caption);
     const { text, keyboard } = renderInstagramDraftCard(draft);

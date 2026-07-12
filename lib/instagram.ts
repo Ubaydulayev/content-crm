@@ -1,4 +1,30 @@
 import "server-only";
+import { DEFAULT_MODEL, getAnthropicClient } from "./anthropic";
+
+// Если вместе с фото/видео прислали не готовую подпись, а просьбу/вопрос
+// ("напиши текст про...", "о чём написать?") — генерируем подпись по этой
+// просьбе вместо того, чтобы публиковать её как есть.
+export async function resolveCaption(rawText: string): Promise<string> {
+  if (!rawText.trim()) return rawText;
+
+  const anthropic = getAnthropicClient();
+  const res = await anthropic.messages.create({
+    model: DEFAULT_MODEL,
+    max_tokens: 600,
+    messages: [
+      {
+        role: "user",
+        content: `Мне прислали текст вместе с фото/видео для поста в Instagram:\n\n"""\n${rawText}\n"""\n\nЕсли это уже готовая подпись — верни её без изменений. Если это инструкция или просьба помочь написать подпись (например "напиши текст про...", "помоги с подписью", "о чём написать?", любой вопрос) — напиши на основе этой инструкции готовую вовлекающую подпись для поста. Ответь ТОЛЬКО финальным текстом подписи, без пояснений и без кавычек вокруг всего текста.`,
+      },
+    ],
+  });
+
+  return res.content
+    .filter((block): block is Extract<typeof block, { type: "text" }> => block.type === "text")
+    .map((block) => block.text)
+    .join("\n")
+    .trim();
+}
 
 // Публикация через официальный Instagram Graph API ("API setup with
 // Instagram login" — Business Login, без привязки к Facebook-странице).
