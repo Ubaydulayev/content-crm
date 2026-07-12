@@ -1,7 +1,7 @@
 import "server-only";
 import { listContentItems } from "./actions";
 import { PLATFORMS, STAGES, stageLabel } from "./constants";
-import type { ContentItem, DraftPost, IgInteraction, PlatformId } from "./types";
+import type { ContentItem, DraftPost, PlatformId } from "./types";
 import { escapeHtml, truncate, type InlineKeyboard } from "./telegram";
 
 export function appUrl() {
@@ -104,38 +104,6 @@ export function renderInstagramDraftCard(draft: DraftPost) {
     keyboard.push([{ text: "✅ Опубликовать в Instagram", callback_data: `igpub:${draft.id}` }]);
     keyboard.push([{ text: "✏️ Изменить подпись", callback_data: `igcap:${draft.id}` }]);
     keyboard.push([{ text: "❌ Отклонить", callback_data: `igrej:${draft.id}` }]);
-  }
-
-  return { text, keyboard };
-}
-
-const IG_INTERACTION_STATUS_LABEL: Record<IgInteraction["status"], string> = {
-  pending: "⏳ Ждёт ответа",
-  approved: "⏳ Одобрено",
-  replied: "✅ Отправлено",
-  rejected: "❌ Пропущено",
-  failed: "⚠️ Ошибка отправки",
-};
-
-export function renderInteractionCard(interaction: IgInteraction) {
-  const kindLabel = interaction.kind === "dm" ? "✉️ Личное сообщение" : "💬 Комментарий";
-  const from = interaction.sender_username ? `@${interaction.sender_username}` : "аноним";
-
-  let text =
-    `${kindLabel} от ${escapeHtml(from)}\n\n` +
-    `<b>Написали:</b>\n${escapeHtml(truncate(interaction.original_text, 500))}\n\n` +
-    `<b>Черновик ответа:</b>\n${escapeHtml(truncate(interaction.suggested_reply, 500))}\n\n` +
-    `Статус: <b>${IG_INTERACTION_STATUS_LABEL[interaction.status]}</b>`;
-
-  if (interaction.status === "failed" && interaction.error) {
-    text += `\n\n⚠️ ${escapeHtml(truncate(interaction.error, 300))}`;
-  }
-
-  const keyboard: InlineKeyboard = [];
-  if (interaction.status === "pending" || interaction.status === "failed") {
-    keyboard.push([{ text: "✅ Отправить ответ", callback_data: `igintsend:${interaction.id}` }]);
-    keyboard.push([{ text: "✏️ Изменить ответ", callback_data: `igintedit:${interaction.id}` }]);
-    keyboard.push([{ text: "❌ Пропустить", callback_data: `igintskip:${interaction.id}` }]);
   }
 
   return { text, keyboard };

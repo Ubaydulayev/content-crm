@@ -19,7 +19,7 @@ import {
   sendMessage,
   splitMessage,
 } from "@/lib/telegram";
-import { formatItemCard, renderBoard, renderInstagramDraftCard, renderInteractionCard, renderStageList, renderStagePicker } from "@/lib/telegram-ui";
+import { formatItemCard, renderBoard, renderInstagramDraftCard, renderStageList, renderStagePicker } from "@/lib/telegram-ui";
 import { analyzeChannel } from "@/lib/channel-analysis";
 import {
   addCompetitorPost,
@@ -41,9 +41,7 @@ import { COMPETITOR_PLATFORM_LABEL, renderCompetitorsMenu, renderPlatformChoice 
 import type { CompetitorPlatform } from "@/lib/types";
 import { handleSmmTurn } from "@/lib/smm";
 import { downloadTelegramFile, uploadDraftMedia } from "@/lib/media-storage";
-import { publishInstagramDraft, replyToComment, sendDirectMessage } from "@/lib/instagram";
-import { checkInstagramInbox } from "@/lib/instagram-inbox";
-import { getInteraction, markInteractionFailed, markInteractionRejected, markInteractionReplied, updateInteractionReplyText } from "@/lib/ig-interactions";
+import { publishInstagramDraft } from "@/lib/instagram";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -198,22 +196,6 @@ async function handleMessage(message: TelegramMessage) {
     await sendMessage(chatId, "Договорились! Обращайся, когда понадоблюсь снова. 👋");
     return;
   }
-  if (text === "/inbox") {
-    await sendMessage(chatId, "🔍 Проверяю новые комментарии и личные сообщения в Instagram...");
-    try {
-      const { comments, dms } = await checkInstagramInbox();
-      if (comments + dms === 0) {
-        await sendMessage(chatId, "Новых комментариев и сообщений нет.");
-      } else {
-        await sendMessage(chatId, `Готово. Новых комментариев: ${comments}, сообщений: ${dms} — карточки выше.`);
-      }
-    } catch (err) {
-      console.error("Ошибка проверки инбокса Instagram:", err);
-      await sendMessage(chatId, "⚠️ Не удалось проверить Instagram. Проверь IG_ACCESS_TOKEN/IG_BUSINESS_ACCOUNT_ID.");
-    }
-    return;
-  }
-
   if (!text) {
     await sendMessage(chatId, "Пришлите текстовое сообщение.");
     return;
@@ -265,17 +247,6 @@ async function handleMessage(message: TelegramMessage) {
     if (draft) {
       const { text: t, keyboard } = renderInstagramDraftCard(draft);
       await sendMessage(chatId, `✅ Подпись обновлена.\n\n${t}`, keyboard);
-    }
-    return;
-  }
-
-  if (session.state === "edit_ig_int_reply" && session.item_id) {
-    await updateInteractionReplyText(session.item_id, text);
-    await setSession(chatId, "idle", null);
-    const interaction = await getInteraction(session.item_id);
-    if (interaction) {
-      const { text: t, keyboard } = renderInteractionCard(interaction);
-      await sendMessage(chatId, `✅ Ответ обновлён.\n\n${t}`, keyboard);
     }
     return;
   }
@@ -582,44 +553,6 @@ async function handleCallback(cbq: TelegramCallbackQuery) {
       const draft = await getDraftPost(rest[0]);
       await updateDraftPostStatus(rest[0], "rejected");
       await editMessageText(chatId, messageId, `❌ Отклонено.\n\n${draft?.text ?? "(без подписи)"}`);
-      return;
-    }
-    case "igintsend": {
-      const interaction = await getInteraction(rest[0]);
-      if (!interaction) {
-        await editMessageText(chatId, messageId, "Не найдено.");
-        return;
-      }
-      await editMessageText(chatId, messageId, "⏳ Отправляю ответ...");
-      try {
-        if (interaction.kind === "comment") {
-          await replyToComment(interaction.external_id, interaction.suggested_reply);
-        } else {
-          if (!interaction.sender_id) throw new Error("Нет получателя для личного сообщения");
-          await sendDirectMessage(interaction.sender_id, interaction.suggested_reply);
-        }
-        await markInteractionReplied(interaction.id);
-      } catch (err) {
-        console.error("Ошибка отправки ответа в Instagram:", err);
-        await markInteractionFailed(interaction.id, err instanceof Error ? err.message : String(err));
-      }
-      const updated = await getInteraction(interaction.id);
-      if (updated) {
-        const { text, keyboard } = renderInteractionCard(updated);
-        await editMessageText(chatId, messageId, text, keyboard);
-      }
-      return;
-    }
-    case "igintedit": {
-      const id = rest[0];
-      await setSession(chatId, "edit_ig_int_reply", id);
-      await editMessageText(chatId, messageId, "Пришли новый текст ответа одним сообщением.\n/cancel — отмена");
-      return;
-    }
-    case "igintskip": {
-      const interaction = await getInteraction(rest[0]);
-      await markInteractionRejected(rest[0]);
-      await editMessageText(chatId, messageId, `❌ Пропущено.\n\n${interaction?.original_text ?? ""}`);
       return;
     }
   }
